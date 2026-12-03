@@ -27,8 +27,9 @@ export async function POST(req: NextRequest) {
            id, user_id, role, title, subtitle, deadline_at, notes, status,
            currency, revenue, service_charges, reminder_scheduled_for,
            reminder_sent_at, reminder_status, reminder_attempts, reminder_last_error,
+           deadline_alert_sent_at, deadline_alert_status,
            created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?)`
       );
       const nowIso = new Date().toISOString();
       for (const item of body.syncTasks.slice(0, 100)) {
@@ -43,6 +44,12 @@ export async function POST(req: NextRequest) {
           item.reminder_status === "skipped" ||
           item.reminder_status === "failed"
             ? item.reminder_status
+            : "scheduled";
+        const dlStatus =
+          item.deadline_alert_status === "sent" ||
+          item.deadline_alert_status === "skipped" ||
+          item.deadline_alert_status === "failed"
+            ? item.deadline_alert_status
             : "scheduled";
         insertStmt.run(
           item.id.slice(0, 64),
@@ -59,6 +66,8 @@ export async function POST(req: NextRequest) {
           typeof item.reminder_scheduled_for === "string" ? item.reminder_scheduled_for : item.deadline_at,
           typeof item.reminder_sent_at === "string" ? item.reminder_sent_at : null,
           remStatus,
+          typeof item.deadline_alert_sent_at === "string" ? item.deadline_alert_sent_at : null,
+          dlStatus,
           typeof item.created_at === "string" ? item.created_at : nowIso,
           nowIso
         );

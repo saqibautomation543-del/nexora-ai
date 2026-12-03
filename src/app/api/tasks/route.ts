@@ -71,8 +71,9 @@ export async function POST(req: NextRequest) {
          id, user_id, role, title, subtitle, deadline_at, notes, status,
          currency, revenue, service_charges, reminder_scheduled_for,
          reminder_sent_at, reminder_status, reminder_attempts, reminder_last_error,
+         deadline_alert_sent_at, deadline_alert_status,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL, 'scheduled', 0, NULL, ?, ?)`
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL, 'scheduled', 0, NULL, NULL, 'scheduled', ?, ?)`
     ).run(
       id,
       user.id,
@@ -93,15 +94,19 @@ export async function POST(req: NextRequest) {
       .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
       .get(id, user.id) as unknown as DbTask;
 
-    // Only dispatch immediately if the exact scheduled reminder time is ALREADY reached (<= now + 15s)
-    // and the deadline itself has not passed yet. Future custom reminder times wait until exact live time!
     const nowMs = Date.now();
     const reminderMs = new Date(reminderScheduledFor).getTime();
     const deadlineMs = parsedDeadline.getTime();
 
     let immediateReminderSent = false;
-    if (reminderMs <= nowMs + 15_000 && deadlineMs > nowMs - 60_000) {
-      const res = await dispatchReminderForTask(task, user);
+    if (deadlineMs <= nowMs + 10_000) {
+      const res = await dispatchReminderForTask(task, user, { alertType: "deadline_reached" });
+      immediateReminderSent = res.sent;
+      task = db
+        .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
+        .get(id, user.id) as unknown as DbTask;
+    } else if (reminderMs <= nowMs + 10_000) {
+      const res = await dispatchReminderForTask(task, user, { alertType: "reminder" });
       immediateReminderSent = res.sent;
       task = db
         .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")

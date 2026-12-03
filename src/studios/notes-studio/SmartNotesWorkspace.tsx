@@ -16,7 +16,6 @@ import {
   Clock,
   AlertCircle,
   Edit3,
-  Send,
   Globe,
   Check,
 } from "lucide-react";
@@ -39,6 +38,8 @@ interface TaskItem {
   reminder_scheduled_for: string;
   reminder_sent_at: string | null;
   reminder_status: "scheduled" | "sent" | "skipped" | "failed";
+  deadline_alert_sent_at?: string | null;
+  deadline_alert_status?: "scheduled" | "sent" | "skipped" | "failed";
   reminder_last_error: string | null;
   created_at: string;
 }
@@ -85,7 +86,6 @@ function parseDateTimeLocalInTz(localValue: string, tz: string): Date {
     const [datePart, timePart = "00:00"] = localValue.split("T");
     const [y, m, d] = datePart.split("-").map(Number);
     const [hh, mm] = timePart.split(":").map(Number);
-    // Estimate UTC instant then refine by checking offset in target timezone
     const guessUtc = Date.UTC(y, (m || 1) - 1, d || 1, hh || 0, mm || 0, 0);
     const formatted = toDateTimeLocalInTz(guessUtc, tz);
     const [fDate, fTime = "00:00"] = formatted.split("T");
@@ -115,18 +115,6 @@ function formatInTz(iso: string, tz: string): string {
   }
 }
 
-function formatDuration(diffMs: number): string {
-  if (diffMs <= 0) return "Now";
-  const totalSec = Math.floor(diffMs / 1000);
-  const days = Math.floor(totalSec / 86400);
-  const hours = Math.floor((totalSec % 86400) / 3600);
-  const mins = Math.floor((totalSec % 3600) / 60);
-  const secs = totalSec % 60;
-  if (days > 0) return `${days}d ${hours}h ${mins}m`;
-  if (hours > 0) return `${hours}h ${mins}m ${secs}s`;
-  return `${mins}m ${String(secs).padStart(2, "0")}s`;
-}
-
 export function SmartNotesWorkspace() {
   const { data: session } = useSession();
   const userEmail = session?.user?.email?.toLowerCase() || "";
@@ -135,26 +123,24 @@ export function SmartNotesWorkspace() {
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [sendingId, setSendingId] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  // Live clock & one-time persistent user timezone lock
+  // Live clock & one-time saved user timezone
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [emailNotifications, setEmailNotifications] = useState(true);
   const [timezone, setTimezone] = useState("Asia/Karachi");
   const [tzLocked, setTzLocked] = useState(false);
   const [editingTz, setEditingTz] = useState(false);
 
-  // New task & custom reminder form
+  // Simple clean form: Work Title + Details + Remind Time + Final Deadline
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
-  const [deadlineLocal, setDeadlineLocal] = useState(() =>
-    toDateTimeLocalInTz(Date.now() + 26 * 60 * 60 * 1000, "Asia/Karachi")
-  );
   const [reminderLocal, setReminderLocal] = useState(() =>
-    toDateTimeLocalInTz(Date.now() + 2 * 60 * 60 * 1000, "Asia/Karachi")
+    toDateTimeLocalInTz(Date.now() + 30 * 60 * 1000, "Asia/Karachi")
   );
-  const [customReminderTouched, setCustomReminderTouched] = useState(false);
+  const [deadlineLocal, setDeadlineLocal] = useState(() =>
+    toDateTimeLocalInTz(Date.now() + 24 * 60 * 60 * 1000, "Asia/Karachi")
+  );
   const [details, setDetails] = useState("");
   const [currency, setCurrency] = useState("PKR");
   const [revenue, setRevenue] = useState("");
@@ -162,8 +148,8 @@ export function SmartNotesWorkspace() {
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDeadlineLocal, setEditDeadlineLocal] = useState("");
   const [editReminderLocal, setEditReminderLocal] = useState("");
+  const [editDeadlineLocal, setEditDeadlineLocal] = useState("");
 
   const tasksRef = useRef<TaskItem[]>([]);
   tasksRef.current = tasks;
@@ -172,7 +158,6 @@ export function SmartNotesWorkspace() {
   const storageKey = userEmail ? `nexora_tasks_v2_${userEmail}` : "";
   const tzStorageKey = userEmail ? `nexora_tz_locked_${userEmail}` : "nexora_tz_locked_default";
 
-  // Persist local mirror so serverless cold-starts never lose scheduled tasks
   const persistLocalTasks = useCallback(
     (next: TaskItem[]) => {
       setTasks(next);
@@ -185,7 +170,7 @@ export function SmartNotesWorkspace() {
     [storageKey]
   );
 
-  // 1-second live clock ticker
+  // 1-second live clock
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
@@ -212,12 +197,12 @@ export function SmartNotesWorkspace() {
           if (d.sent > 0) {
             setBanner({
               type: "ok",
-              text: `Scheduled reminder email delivered to ${userEmail || "your inbox"} right on time!`,
+              text: `Automatic NEXORA AI priority email delivered to ${userEmail || "your inbox"}!`,
             });
           }
         }
       } catch {
-        // Ignore transient network hiccups
+        // Ignore transient network errors
       } finally {
         tickingRef.current = false;
       }
@@ -225,7 +210,7 @@ export function SmartNotesWorkspace() {
     [persistLocalTasks, timezone, userEmail]
   );
 
-  // Initial load: restore one-time locked timezone (or detect once from device) + sync tasks
+  // Initial load: auto-save user timezone once + sync tasks
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -260,7 +245,6 @@ export function SmartNotesWorkspace() {
             activeTz = savedLocalTz;
             setTzLocked(true);
           } else if (u.timezone) {
-            // Auto-lock once to user's live browser timezone on first setup
             activeTz = detectedTz || u.timezone;
             setTzLocked(true);
             try {
@@ -279,8 +263,8 @@ export function SmartNotesWorkspace() {
         if (!cancelled) {
           setTimezone(activeTz);
           const now = Date.now();
-          setDeadlineLocal(toDateTimeLocalInTz(now + 26 * 60 * 60 * 1000, activeTz));
-          setReminderLocal(toDateTimeLocalInTz(now + 2 * 60 * 60 * 1000, activeTz));
+          setReminderLocal(toDateTimeLocalInTz(now + 30 * 60 * 1000, activeTz));
+          setDeadlineLocal(toDateTimeLocalInTz(now + 24 * 60 * 60 * 1000, activeTz));
         }
 
         await runServerTick(cachedTasks, activeTz);
@@ -293,7 +277,7 @@ export function SmartNotesWorkspace() {
     };
   }, [storageKey, tzStorageKey, runServerTick]);
 
-  // Background 15-second tick + exact-second trigger when any pending reminder hits live time!
+  // Background 15s check + instant trigger at exact Remind Time OR exact Deadline Time
   useEffect(() => {
     const interval = setInterval(() => {
       runServerTick();
@@ -302,12 +286,19 @@ export function SmartNotesWorkspace() {
   }, [runServerTick]);
 
   useEffect(() => {
-    const hasDueRightNow = tasks.some(
-      (t) =>
-        t.status === "pending" &&
+    const hasDueRightNow = tasks.some((t) => {
+      if (t.status !== "pending") return false;
+      const remindDue =
         t.reminder_status === "scheduled" &&
-        new Date(t.reminder_scheduled_for).getTime() <= nowMs
-    );
+        !t.reminder_sent_at &&
+        new Date(t.reminder_scheduled_for).getTime() <= nowMs &&
+        new Date(t.deadline_at).getTime() > nowMs;
+      const deadlineDue =
+        (t.deadline_alert_status || "scheduled") === "scheduled" &&
+        !t.deadline_alert_sent_at &&
+        new Date(t.deadline_at).getTime() <= nowMs;
+      return remindDue || deadlineDue;
+    });
     if (hasDueRightNow) {
       runServerTick();
     }
@@ -326,13 +317,11 @@ export function SmartNotesWorkspace() {
       body: JSON.stringify({ timezone: nextTz }),
     });
     const now = Date.now();
-    setDeadlineLocal(toDateTimeLocalInTz(now + 26 * 60 * 60 * 1000, nextTz));
-    if (!customReminderTouched) {
-      setReminderLocal(toDateTimeLocalInTz(now + 2 * 60 * 60 * 1000, nextTz));
-    }
+    setReminderLocal(toDateTimeLocalInTz(now + 30 * 60 * 1000, nextTz));
+    setDeadlineLocal(toDateTimeLocalInTz(now + 24 * 60 * 60 * 1000, nextTz));
     setBanner({
       type: "ok",
-      text: `Your live time (${nextTz}) is now locked! All schedules & reminders match this live clock.`,
+      text: `Your timezone (${nextTz}) is saved. All automatic reminders follow this live time.`,
     });
   };
 
@@ -346,56 +335,22 @@ export function SmartNotesWorkspace() {
     setBanner({
       type: "ok",
       text: enabled
-        ? "Automatic email reminders enabled for your verified email."
-        : "Automatic email reminders paused for your account.",
+        ? "Automatic NEXORA AI email alerts enabled."
+        : "Automatic email alerts paused.",
     });
-  };
-
-  const handleDeadlineChange = (val: string) => {
-    setDeadlineLocal(val);
-    if (!customReminderTouched && val) {
-      const d = parseDateTimeLocalInTz(val, timezone);
-      if (!Number.isNaN(d.getTime())) {
-        const defaultRem = Math.max(Date.now() + 2 * 60 * 1000, d.getTime() - 24 * 60 * 60 * 1000);
-        setReminderLocal(toDateTimeLocalInTz(defaultRem, timezone));
-      }
-    }
-  };
-
-  const applyReminderPreset = (mode: "2min" | "10min" | "1hrBefore" | "24hrBefore") => {
-    setCustomReminderTouched(true);
-    const now = Date.now();
-    const dl = parseDateTimeLocalInTz(deadlineLocal, timezone).getTime();
-    let targetMs = now + 2 * 60 * 1000;
-    if (mode === "2min") {
-      targetMs = now + 2 * 60 * 1000;
-      if (Number.isNaN(dl) || dl <= targetMs) {
-        setDeadlineLocal(toDateTimeLocalInTz(now + 60 * 60 * 1000, timezone));
-      }
-    } else if (mode === "10min") {
-      targetMs = now + 10 * 60 * 1000;
-      if (Number.isNaN(dl) || dl <= targetMs) {
-        setDeadlineLocal(toDateTimeLocalInTz(now + 60 * 60 * 1000, timezone));
-      }
-    } else if (mode === "1hrBefore" && !Number.isNaN(dl)) {
-      targetMs = Math.max(now + 60 * 1000, dl - 60 * 60 * 1000);
-    } else if (mode === "24hrBefore" && !Number.isNaN(dl)) {
-      targetMs = Math.max(now + 60 * 1000, dl - 24 * 60 * 60 * 1000);
-    }
-    setReminderLocal(toDateTimeLocalInTz(targetMs, timezone));
   };
 
   const addTask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !deadlineLocal || !reminderLocal) return;
+    if (!title.trim() || !reminderLocal || !deadlineLocal) return;
     setSaving(true);
     setBanner(null);
     try {
-      const deadlineDate = parseDateTimeLocalInTz(deadlineLocal, timezone);
       const reminderDate = parseDateTimeLocalInTz(reminderLocal, timezone);
+      const deadlineDate = parseDateTimeLocalInTz(deadlineLocal, timezone);
 
-      if (Number.isNaN(deadlineDate.getTime()) || Number.isNaN(reminderDate.getTime())) {
-        throw new Error("Please select valid date & time values.");
+      if (Number.isNaN(reminderDate.getTime()) || Number.isNaN(deadlineDate.getTime())) {
+        throw new Error("Please select valid Remind Time and Deadline Time.");
       }
 
       const res = await fetch("/api/tasks", {
@@ -405,8 +360,8 @@ export function SmartNotesWorkspace() {
           role,
           title: title.trim(),
           subtitle: subtitle.trim(),
-          deadlineAt: deadlineDate.toISOString(),
           reminderAt: reminderDate.toISOString(),
+          deadlineAt: deadlineDate.toISOString(),
           timezone,
           notes: details.trim(),
           currency,
@@ -415,7 +370,7 @@ export function SmartNotesWorkspace() {
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not create task.");
+      if (!res.ok) throw new Error(data.error || "Could not save task.");
 
       const nextList = [...tasks, data.task].sort((a, b) =>
         a.deadline_at.localeCompare(b.deadline_at)
@@ -427,15 +382,14 @@ export function SmartNotesWorkspace() {
       setDetails("");
       setRevenue("");
       setServiceCharges("");
-      setCustomReminderTouched(false);
       setBanner({
         type: "ok",
         text: data.immediateReminderSent
-          ? `Task saved & reminder email sent immediately to ${userEmail}!`
-          : `Task saved! Reminder email will send automatically at ${formatInTz(
+          ? `Saved! Priority email from NEXORA AI sent to ${userEmail}.`
+          : `Saved! NEXORA AI will automatically email ${userEmail} at your Remind Time (${formatInTz(
               data.task.reminder_scheduled_for,
               timezone
-            )} (${timezone}).`,
+            )}) and again when your Deadline meets (${formatInTz(data.task.deadline_at, timezone)}).`,
       });
     } catch (err) {
       setBanner({
@@ -460,29 +414,11 @@ export function SmartNotesWorkspace() {
         .sort((a, b) => a.deadline_at.localeCompare(b.deadline_at));
       persistLocalTasks(nextList);
       setEditingId(null);
-      if (data.sentNow) {
-        setBanner({
-          type: "ok",
-          text: `Reminder email sent right now to ${userEmail}!`,
-        });
-      }
     } else if (!res.ok) {
       setBanner({
         type: "err",
         text: data.error || "Could not update task.",
       });
-    }
-  };
-
-  const sendReminderNow = async (task: TaskItem) => {
-    setSendingId(task.id);
-    setBanner(null);
-    try {
-      // Ensure task exists on serverless container before sending
-      await runServerTick([task]);
-      await updateTask(task.id, { sendNow: true });
-    } finally {
-      setSendingId(null);
     }
   };
 
@@ -509,17 +445,6 @@ export function SmartNotesWorkspace() {
       return new Date(nowMs).toLocaleTimeString();
     }
   }, [nowMs, timezone]);
-
-  const formReminderPreview = useMemo(() => {
-    const remDate = parseDateTimeLocalInTz(reminderLocal, timezone);
-    if (Number.isNaN(remDate.getTime())) return null;
-    const diff = remDate.getTime() - nowMs;
-    return {
-      diff,
-      formatted: formatInTz(remDate.toISOString(), timezone),
-      countdown: diff > 0 ? formatDuration(diff) : "Immediately on save",
-    };
-  }, [reminderLocal, timezone, nowMs]);
 
   const timezoneOptions = useMemo(() => {
     return COMMON_TIMEZONES.includes(timezone)
@@ -563,8 +488,8 @@ export function SmartNotesWorkspace() {
 
   return (
     <div className="space-y-6">
-      {/* Live Clock + One-Time Timezone Lock + Email Status Bar */}
-      <div className="glass-panel rounded-2xl p-4 sm:p-5 space-y-4">
+      {/* Clean Header: Automatic 2-Stage Email Status + One-Time Live Time Bar */}
+      <div className="glass-panel rounded-2xl p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 dark:bg-violet-950/60 text-violet-700 dark:text-cyan-300">
@@ -572,13 +497,14 @@ export function SmartNotesWorkspace() {
             </div>
             <div className="text-xs space-y-1">
               <p className="font-bold text-slate-900 dark:text-white">
-                Live Time-Matched Email Reminder Scheduler Active
+                Automatic NEXORA AI Priority Email Alerts Active
               </p>
               <p className="text-slate-500">
-                Verified Inbox:{" "}
+                Auto-sends to{" "}
                 <strong className="text-slate-800 dark:text-slate-200">
-                  {session?.user?.email || "Signed In"}
-                </strong>
+                  {session?.user?.email || "your inbox"}
+                </strong>{" "}
+                at your saved <strong>Remind Time</strong> &amp; automatically <strong>when Deadline meets</strong>.
               </p>
             </div>
           </div>
@@ -591,7 +517,7 @@ export function SmartNotesWorkspace() {
                 onChange={(e) => toggleNotifications(e.target.checked)}
                 className="accent-violet-600 h-4 w-4"
               />
-              Email Reminders Enabled
+              Auto Email Enabled
             </label>
             <button
               type="button"
@@ -605,21 +531,20 @@ export function SmartNotesWorkspace() {
           </div>
         </div>
 
-        {/* One-Time Persistent User Live Clock & Timezone Bar */}
-        <div className="rounded-xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+        <div className="rounded-xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800 px-3.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 font-bold text-violet-700 dark:text-cyan-300">
+            <span className="inline-flex items-center gap-1 font-bold text-violet-700 dark:text-cyan-300">
               <Clock className="w-3.5 h-3.5" />
-              Your Live Time:
+              Live Time:
             </span>
-            <span className="font-mono font-bold text-slate-900 dark:text-white bg-white dark:bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700">
+            <span className="font-mono font-bold text-slate-900 dark:text-white">
               {liveTimeDisplay}
             </span>
             <span className="text-slate-500 inline-flex items-center gap-1">
               <Globe className="w-3.5 h-3.5" />
               {timezone}
               {tzLocked && (
-                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 ml-1">
+                <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
                   <Check className="w-3 h-3" /> Saved
                 </span>
               )}
@@ -633,7 +558,7 @@ export function SmartNotesWorkspace() {
                 onClick={() => setEditingTz(true)}
                 className="text-[11px] font-semibold text-violet-700 dark:text-cyan-300 hover:underline"
               >
-                Change Timezone
+                Set Timezone
               </button>
             ) : (
               <div className="flex items-center gap-2">
@@ -733,12 +658,12 @@ export function SmartNotesWorkspace() {
         </div>
       )}
 
-      {/* Add Task & Custom Reminder Time Form */}
+      {/* Simple & Clean Add Form */}
       <form onSubmit={addTask} className="glass-panel rounded-2xl p-5 space-y-4">
         <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-          {role === "student" && "Add Student Assignment & Custom Reminder Schedule"}
-          {role === "teacher" && "Add Teacher Class Topic, Activity & Student Reminder"}
-          {role === "freelancer" && "Add Freelance Client Project, Cost, Service Charges & Profit"}
+          {role === "student" && "Add Assignment — Auto Remind & Deadline Email"}
+          {role === "teacher" && "Add Class / Activity — Auto Remind & Deadline Email"}
+          {role === "freelancer" && "Add Client Project — Profit & Auto Deadline Email"}
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -778,79 +703,30 @@ export function SmartNotesWorkspace() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-xs font-semibold mb-1">
-              Work / Project Deadline ({timezone})
+              Remind Time (Auto Email #1)
             </label>
             <input
               required
               type="datetime-local"
-              value={deadlineLocal}
-              onChange={(e) => handleDeadlineChange(e.target.value)}
+              value={reminderLocal}
+              onChange={(e) => setReminderLocal(e.target.value)}
               className="input-nexora"
             />
           </div>
 
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
-              <label className="block text-xs font-semibold">
-                Exact Email Reminder Time ({timezone})
-              </label>
-              <div className="flex flex-wrap gap-1">
-                <button
-                  type="button"
-                  onClick={() => applyReminderPreset("2min")}
-                  className="rounded-md bg-violet-100 dark:bg-violet-950/70 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-cyan-300 hover:opacity-80"
-                >
-                  +2 Min
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyReminderPreset("10min")}
-                  className="rounded-md bg-violet-100 dark:bg-violet-950/70 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-cyan-300 hover:opacity-80"
-                >
-                  +10 Min
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyReminderPreset("1hrBefore")}
-                  className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-slate-300 hover:opacity-80"
-                >
-                  1h Before
-                </button>
-                <button
-                  type="button"
-                  onClick={() => applyReminderPreset("24hrBefore")}
-                  className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:text-slate-300 hover:opacity-80"
-                >
-                  24h Before
-                </button>
-              </div>
-            </div>
+            <label className="block text-xs font-semibold mb-1">
+              Deadline Time (Auto Email #2 When Deadline Meets)
+            </label>
             <input
               required
               type="datetime-local"
-              value={reminderLocal}
-              onChange={(e) => {
-                setCustomReminderTouched(true);
-                setReminderLocal(e.target.value);
-              }}
+              value={deadlineLocal}
+              onChange={(e) => setDeadlineLocal(e.target.value)}
               className="input-nexora"
             />
           </div>
         </div>
-
-        {formReminderPreview && (
-          <div className="rounded-xl bg-violet-50/80 dark:bg-violet-950/30 border border-violet-200/70 dark:border-violet-800/60 px-3.5 py-2 text-[11px] font-medium text-violet-800 dark:text-cyan-200 flex flex-wrap items-center justify-between gap-2">
-            <span>
-              <strong>Live Time Match:</strong> Email scheduled for{" "}
-              <strong>{formReminderPreview.formatted}</strong> ({timezone})
-            </span>
-            <span className="font-mono font-bold">
-              {formReminderPreview.diff > 0
-                ? `Sends in ${formReminderPreview.countdown}`
-                : "Sends immediately on save"}
-            </span>
-          </div>
-        )}
 
         {role === "freelancer" && (
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
@@ -907,25 +783,24 @@ export function SmartNotesWorkspace() {
 
         <button type="submit" disabled={saving} className="btn-nexora !text-xs disabled:opacity-50">
           {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-          {saving ? "Saving & Locking Schedule..." : "Save Work & Schedule Exact Email Reminder"}
+          {saving ? "Saving..." : "Save & Enable Auto Email Reminders"}
         </button>
       </form>
 
       {/* Tasks List */}
       {loading ? (
         <div className="glass-panel rounded-2xl p-8 text-center text-xs text-slate-500">
-          Loading your private tasks...
+          Loading your saved tasks...
         </div>
       ) : filteredTasks.length === 0 ? (
         <div className="glass-panel rounded-2xl p-8 text-center text-xs text-slate-500">
-          No {role} tasks saved yet. Set your deadline and exact reminder time above — reminders match your live clock ({timezone}).
+          No {role} tasks yet. Add your Remind Time and Deadline above — NEXORA AI will email you automatically!
         </div>
       ) : (
         <div className="space-y-3">
           {filteredTasks.map((t) => {
             const netProfit = (t.revenue || 0) - (t.service_charges || 0);
-            const isPast = new Date(t.deadline_at).getTime() < nowMs;
-            const remDiff = new Date(t.reminder_scheduled_for).getTime() - nowMs;
+            const isDeadlineMet = new Date(t.deadline_at).getTime() <= nowMs;
 
             return (
               <div
@@ -940,29 +815,28 @@ export function SmartNotesWorkspace() {
                       className={`rounded-full px-2.5 py-0.5 font-bold ${
                         t.status === "completed"
                           ? "bg-emerald-100 text-emerald-700"
-                          : isPast
+                          : isDeadlineMet
                           ? "bg-rose-100 text-rose-700"
                           : "bg-blue-50 text-blue-700"
                       }`}
                     >
                       <Clock className="w-3 h-3 inline mr-1" />
-                      {t.status === "completed" ? "Completed" : isPast ? "Overdue" : "Pending"}
+                      {t.status === "completed" ? "Completed" : isDeadlineMet ? "Deadline Met" : "Active"}
                     </span>
-                    <span className="text-slate-600 dark:text-slate-300 flex items-center gap-1">
-                      <Calendar className="w-3 h-3" />
-                      Due: {formatInTz(t.deadline_at, timezone)}
-                    </span>
+
                     <span className="rounded-full bg-violet-50 dark:bg-violet-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-cyan-300">
-                      Reminder:{" "}
+                      Remind Email:{" "}
                       {t.reminder_status === "sent"
-                        ? `Sent ✓ (${t.reminder_sent_at ? formatInTz(t.reminder_sent_at, timezone) : "Delivered"})`
-                        : t.reminder_status === "skipped"
-                        ? "Skipped"
-                        : t.reminder_status === "failed"
-                        ? "Delivery Failed — Tap Send Now"
-                        : remDiff > 0
-                        ? `In ${formatDuration(remDiff)} (${formatInTz(t.reminder_scheduled_for, timezone)})`
-                        : "Sending now..."}
+                        ? "Sent ✓"
+                        : formatInTz(t.reminder_scheduled_for, timezone)}
+                    </span>
+
+                    <span className="rounded-full bg-cyan-50 dark:bg-cyan-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-cyan-800 dark:text-cyan-200 flex items-center gap-1">
+                      <Calendar className="w-3 h-3" />
+                      Deadline Email:{" "}
+                      {t.deadline_alert_status === "sent"
+                        ? "Sent ✓"
+                        : formatInTz(t.deadline_at, timezone)}
                     </span>
                   </div>
 
@@ -996,20 +870,20 @@ export function SmartNotesWorkspace() {
                   {editingId === t.id && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
                       <div>
-                        <label className="block text-[10px] font-semibold mb-0.5">Deadline ({timezone})</label>
-                        <input
-                          type="datetime-local"
-                          value={editDeadlineLocal}
-                          onChange={(e) => setEditDeadlineLocal(e.target.value)}
-                          className="input-nexora !py-1.5 !text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-semibold mb-0.5">Reminder Time ({timezone})</label>
+                        <label className="block text-[10px] font-semibold mb-0.5">Remind Time</label>
                         <input
                           type="datetime-local"
                           value={editReminderLocal}
                           onChange={(e) => setEditReminderLocal(e.target.value)}
+                          className="input-nexora !py-1.5 !text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-semibold mb-0.5">Deadline Time</label>
+                        <input
+                          type="datetime-local"
+                          value={editDeadlineLocal}
+                          onChange={(e) => setEditDeadlineLocal(e.target.value)}
                           className="input-nexora !py-1.5 !text-xs"
                         />
                       </div>
@@ -1018,13 +892,13 @@ export function SmartNotesWorkspace() {
                           type="button"
                           onClick={() =>
                             updateTask(t.id, {
-                              deadlineAt: parseDateTimeLocalInTz(editDeadlineLocal, timezone).toISOString(),
                               reminderAt: parseDateTimeLocalInTz(editReminderLocal, timezone).toISOString(),
+                              deadlineAt: parseDateTimeLocalInTz(editDeadlineLocal, timezone).toISOString(),
                             })
                           }
                           className="btn-nexora !py-1.5 !px-3 !text-xs"
                         >
-                          Save Schedule
+                          Save Time
                         </button>
                         <button
                           type="button"
@@ -1039,35 +913,21 @@ export function SmartNotesWorkspace() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {t.status === "pending" && (
-                    <button
-                      type="button"
-                      disabled={sendingId === t.id}
-                      onClick={() => sendReminderNow(t)}
-                      className="btn-glass !py-1.5 !px-3 !text-xs"
-                      title="Send reminder email immediately"
-                    >
-                      {sendingId === t.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Send className="w-3.5 h-3.5 text-violet-600" />
-                      )}
-                      Send Now
-                    </button>
-                  )}
                   <button
                     type="button"
                     onClick={() => {
                       setEditingId(t.id);
-                      setEditDeadlineLocal(toDateTimeLocalInTz(new Date(t.deadline_at).getTime(), timezone));
                       setEditReminderLocal(
                         toDateTimeLocalInTz(new Date(t.reminder_scheduled_for).getTime(), timezone)
                       );
+                      setEditDeadlineLocal(
+                        toDateTimeLocalInTz(new Date(t.deadline_at).getTime(), timezone)
+                      );
                     }}
                     className="btn-glass !py-1.5 !px-3 !text-xs"
-                    title="Edit Deadline & Reminder Time"
+                    title="Edit Remind & Deadline Time"
                   >
-                    <Edit3 className="w-3.5 h-3.5" /> Edit Time
+                    <Edit3 className="w-3.5 h-3.5" /> Edit
                   </button>
                   <button
                     type="button"
@@ -1083,7 +943,7 @@ export function SmartNotesWorkspace() {
                     type="button"
                     onClick={() => deleteTask(t.id)}
                     className="p-2 text-rose-500 hover:bg-rose-50 rounded-xl"
-                    title="Delete task and cancel reminder"
+                    title="Delete task"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>

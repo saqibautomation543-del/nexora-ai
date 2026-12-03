@@ -28,9 +28,11 @@ export async function PATCH(
   const body = await req.json();
   const now = new Date().toISOString();
 
-  // Instant manual "Send Reminder Now" trigger
   if (body?.sendNow === true) {
-    const res = await dispatchReminderForTask(existing, user);
+    const res = await dispatchReminderForTask(existing, user, {
+      alertType: "reminder",
+      forceManual: true,
+    });
     const refreshed = db
       .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
       .get(id, user.id) as unknown as DbTask;
@@ -58,6 +60,8 @@ export async function PATCH(
   let nextReminderScheduled = existing.reminder_scheduled_for;
   let nextReminderSent = existing.reminder_sent_at;
   let nextReminderStatus = existing.reminder_status;
+  let nextDeadlineSent = existing.deadline_alert_sent_at;
+  let nextDeadlineStatus = existing.deadline_alert_status || "scheduled";
   let nextAttempts = existing.reminder_attempts;
 
   const deadlineChanged =
@@ -70,10 +74,14 @@ export async function PATCH(
     !Number.isNaN(new Date(body.reminderAt).getTime()) &&
     new Date(body.reminderAt).toISOString() !== existing.reminder_scheduled_for;
 
-  if (deadlineChanged || reminderChanged) {
-    if (deadlineChanged) {
-      nextDeadline = new Date(body.deadlineAt).toISOString();
-    }
+  if (deadlineChanged) {
+    nextDeadline = new Date(body.deadlineAt).toISOString();
+    nextDeadlineSent = null;
+    nextDeadlineStatus = nextStatus === "pending" ? "scheduled" : "skipped";
+    nextAttempts = 0;
+  }
+
+  if (reminderChanged || (deadlineChanged && typeof body?.reminderAt !== "string")) {
     nextReminderScheduled = reminderChanged
       ? new Date(body.reminderAt).toISOString()
       : computeReminderScheduleIso(nextDeadline);
@@ -84,14 +92,17 @@ export async function PATCH(
 
   if (nextStatus === "completed" || nextStatus === "cancelled") {
     if (!nextReminderSent) nextReminderStatus = "skipped";
-  } else if (nextStatus === "pending" && !nextReminderSent) {
-    nextReminderStatus = "scheduled";
+    if (!nextDeadlineSent) nextDeadlineStatus = "skipped";
+  } else if (nextStatus === "pending") {
+    if (!nextReminderSent) nextReminderStatus = "scheduled";
+    if (!nextDeadlineSent) nextDeadlineStatus = "scheduled";
   }
 
   db.prepare(
     `UPDATE user_tasks
      SET title = ?, subtitle = ?, notes = ?, status = ?, deadline_at = ?,
          reminder_scheduled_for = ?, reminder_sent_at = ?, reminder_status = ?,
+         deadline_alert_sent_at = ?, deadline_alert_status = ?,
          reminder_attempts = ?, updated_at = ?
      WHERE id = ? AND user_id = ?`
   ).run(
@@ -103,6 +114,8 @@ export async function PATCH(
     nextReminderScheduled,
     nextReminderSent,
     nextReminderStatus,
+    nextDeadlineSent,
+    nextDeadlineStatus,
     nextAttempts,
     now,
     id,
@@ -113,11 +126,15 @@ export async function PATCH(
     .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
     .get(id, user.id) as unknown as DbTask;
 
-  // If reminder time was updated to <= now on a pending task, dispatch right away
   if ((deadlineChanged || reminderChanged) && nextStatus === "pending") {
     const nowMs = Date.now();
-    if (new Date(nextReminderScheduled).getTime() <= nowMs + 15_000 && new Date(nextDeadline).getTime() > nowMs - 60_000) {
-      await dispatchReminderForTask(updated, user);
+    if (new Date(nextDeadline).getTime() <= nowMs + 10_000) {
+      await dispatchReminderForTask(updated, user, { alertType: "deadline_reached" });
+      updated = db
+        .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
+        .get(id, user.id) as unknown as DbTask;
+    } else if (new Date(nextReminderScheduled).getTime() <= nowMs + 10_000) {
+      await dispatchReminderForTask(updated, user, { alertType: "reminder" });
       updated = db
         .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
         .get(id, user.id) as unknown as DbTask;

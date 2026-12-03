@@ -35,6 +35,8 @@ export interface DbTask {
   reminder_status: "scheduled" | "sent" | "skipped" | "failed";
   reminder_attempts: number;
   reminder_last_error: string | null;
+  deadline_alert_sent_at: string | null;
+  deadline_alert_status: "scheduled" | "sent" | "skipped" | "failed";
   created_at: string;
   updated_at: string;
 }
@@ -117,6 +119,8 @@ export function getDb(): DatabaseSync {
       reminder_status TEXT NOT NULL DEFAULT 'scheduled',
       reminder_attempts INTEGER NOT NULL DEFAULT 0,
       reminder_last_error TEXT,
+      deadline_alert_sent_at TEXT,
+      deadline_alert_status TEXT NOT NULL DEFAULT 'scheduled',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
@@ -130,6 +134,8 @@ export function getDb(): DatabaseSync {
   ensureColumn(db, "users", "password_hash", "TEXT");
   ensureColumn(db, "users", "google_id", "TEXT");
   ensureColumn(db, "users", "avatar_url", "TEXT");
+  ensureColumn(db, "user_tasks", "deadline_alert_sent_at", "TEXT");
+  ensureColumn(db, "user_tasks", "deadline_alert_status", "TEXT NOT NULL DEFAULT 'scheduled'");
 
   globalForDb.__nexoraDb = db;
   return db;

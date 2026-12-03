@@ -5,8 +5,57 @@ import Link from "next/link";
 import { SessionProvider, signOut, useSession } from "next-auth/react";
 import { LogOut, LogIn, ChevronDown, LayoutDashboard, BellRing } from "lucide-react";
 
+function GlobalReminderHeartbeat() {
+  const { data: session, status } = useSession();
+
+  useEffect(() => {
+    if (status !== "authenticated" || !session?.user?.email) return;
+    const email = session.user.email.toLowerCase();
+    const storageKey = `nexora_tasks_v2_${email}`;
+    const tzKey = `nexora_tz_locked_${email}`;
+
+    const pulse = async () => {
+      try {
+        let syncTasks: unknown[] = [];
+        let timezone = "";
+        try {
+          const raw = localStorage.getItem(storageKey);
+          if (raw) syncTasks = JSON.parse(raw);
+          timezone = localStorage.getItem(tzKey) || "";
+        } catch {}
+        const res = await fetch("/api/notes/tick", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ timezone: timezone || undefined, syncTasks }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.tasks)) {
+            try {
+              localStorage.setItem(storageKey, JSON.stringify(data.tasks));
+            } catch {}
+          }
+        }
+      } catch {
+        // Silent background check
+      }
+    };
+
+    pulse();
+    const id = setInterval(pulse, 20_000);
+    return () => clearInterval(id);
+  }, [status, session?.user?.email]);
+
+  return null;
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  return <SessionProvider>{children}</SessionProvider>;
+  return (
+    <SessionProvider>
+      <GlobalReminderHeartbeat />
+      {children}
+    </SessionProvider>
+  );
 }
 
 export function GoogleAuthButton({ compact = false }: { compact?: boolean }) {
