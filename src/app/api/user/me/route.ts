@@ -1,20 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-import { findUserById, updateUserSettings } from "@/lib/db";
+import { updateUserSettings } from "@/lib/db";
+import { resolveVerifiedSessionUser } from "@/lib/sessionUser";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-  const user = findUserById(userId);
+  const user = await resolveVerifiedSessionUser();
   if (!user) {
-    return NextResponse.json({ error: "User not found" }, { status: 404 });
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   return NextResponse.json({
     id: user.id,
@@ -29,13 +23,12 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) {
+  const user = await resolveVerifiedSessionUser();
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   const body = await req.json();
-  const updated = updateUserSettings(userId, {
+  const updated = updateUserSettings(user.id, {
     fullName: typeof body?.fullName === "string" ? body.fullName.slice(0, 100) : undefined,
     timezone: typeof body?.timezone === "string" ? body.timezone.slice(0, 64) : undefined,
     emailNotificationsEnabled:

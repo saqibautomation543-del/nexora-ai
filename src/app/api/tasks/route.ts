@@ -1,38 +1,30 @@
 import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-import { computeReminderScheduleIso, DbTask, findUserById, getDb } from "@/lib/db";
+import { computeReminderScheduleIso, DbTask, getDb, updateUserSettings } from "@/lib/db";
 import { dispatchReminderForTask } from "@/lib/reminderScheduler";
+import { resolveVerifiedSessionUser } from "@/lib/sessionUser";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) {
+  const user = await resolveVerifiedSessionUser();
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const db = getDb();
   const tasks = db
     .prepare("SELECT * FROM user_tasks WHERE user_id = ? ORDER BY deadline_at ASC")
-    .all(userId) as unknown as DbTask[];
+    .all(user.id) as unknown as DbTask[];
 
   return NextResponse.json({ tasks });
 }
 
 export async function POST(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) {
+  let user = await resolveVerifiedSessionUser();
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
-  const user = findUserById(userId);
-  if (!user || user.email_verified !== 1) {
-    return NextResponse.json({ error: "Verified account required." }, { status: 403 });
   }
 
   try {
@@ -42,7 +34,11 @@ export async function POST(req: NextRequest) {
     const notes = typeof body?.notes === "string" ? body.notes.trim().slice(0, 1500) : "";
     const role = body?.role === "teacher" || body?.role === "freelancer" ? body.role : "student";
     const deadlineRaw = typeof body?.deadlineAt === "string" ? body.deadlineAt : "";
+    const reminderRaw = typeof body?.reminderAt === "string" ? body.reminderAt : "";
+    const timezone = typeof body?.timezone === "string" ? body.timezone.trim().slice(0, 64) : "";
+
     const parsedDeadline = new Date(deadlineRaw);
+    const parsedReminder = reminderRaw ? new Date(reminderRaw) : null;
 
     if (!title) {
       return NextResponse.json({ error: "Task title is required." }, { status: 400 });
@@ -50,9 +46,19 @@ export async function POST(req: NextRequest) {
     if (!deadlineRaw || Number.isNaN(parsedDeadline.getTime())) {
       return NextResponse.json({ error: "A valid deadline date and time is required." }, { status: 400 });
     }
+    if (parsedReminder && Number.isNaN(parsedReminder.getTime())) {
+      return NextResponse.json({ error: "Please select a valid reminder date and time." }, { status: 400 });
+    }
+
+    if (timezone && timezone !== user.timezone) {
+      user = updateUserSettings(user.id, { timezone }) || user;
+    }
 
     const deadlineIso = parsedDeadline.toISOString();
-    const reminderScheduledFor = computeReminderScheduleIso(deadlineIso);
+    const reminderScheduledFor = parsedReminder
+      ? parsedReminder.toISOString()
+      : computeReminderScheduleIso(deadlineIso);
+
     const currency = typeof body?.currency === "string" ? body.currency.slice(0, 8) : "PKR";
     const revenue = Math.max(0, Number(body?.revenue) || 0);
     const serviceCharges = Math.max(0, Number(body?.serviceCharges) || 0);
@@ -69,7 +75,7 @@ export async function POST(req: NextRequest) {
        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, NULL, 'scheduled', 0, NULL, ?, ?)`
     ).run(
       id,
-      userId,
+      user.id,
       role,
       title,
       subtitle,
@@ -83,19 +89,28 @@ export async function POST(req: NextRequest) {
       now
     );
 
-    let task = db.prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?").get(id, userId) as unknown as DbTask;
+    let task = db
+      .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
+      .get(id, user.id) as unknown as DbTask;
 
-    // Handle deadlines created less than 24 hours in advance: send ONE immediate reminder
-    const msUntilDeadline = parsedDeadline.getTime() - Date.now();
+    // Only dispatch immediately if the exact scheduled reminder time is ALREADY reached (<= now + 15s)
+    // and the deadline itself has not passed yet. Future custom reminder times wait until exact live time!
+    const nowMs = Date.now();
+    const reminderMs = new Date(reminderScheduledFor).getTime();
+    const deadlineMs = parsedDeadline.getTime();
+
     let immediateReminderSent = false;
-    if (msUntilDeadline > 0 && msUntilDeadline <= 24 * 60 * 60 * 1000) {
+    if (reminderMs <= nowMs + 15_000 && deadlineMs > nowMs - 60_000) {
       const res = await dispatchReminderForTask(task, user);
       immediateReminderSent = res.sent;
-      task = db.prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?").get(id, userId) as unknown as DbTask;
+      task = db
+        .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
+        .get(id, user.id) as unknown as DbTask;
     }
 
     return NextResponse.json({ task, immediateReminderSent }, { status: 201 });
-  } catch {
-    return NextResponse.json({ error: "Invalid task payload." }, { status: 400 });
+  } catch (err) {
+    console.error("[NEXORA Tasks] Create task error:", err);
+    return NextResponse.json({ error: "Could not save your task. Please try again." }, { status: 400 });
   }
 }

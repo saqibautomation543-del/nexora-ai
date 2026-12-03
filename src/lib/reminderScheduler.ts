@@ -177,5 +177,5 @@ export function startBackgroundReminderScheduler() {
   if (globalForScheduler.__nexoraReminderTimer) return;
   globalForScheduler.__nexoraReminderTimer = setInterval(() => {
     processDueReminders().catch(() => {});
-  }, 60 * 1000);
+  }, 20 * 1000);
 }

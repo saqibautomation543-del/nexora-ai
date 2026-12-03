@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-import { computeReminderScheduleIso, DbTask, findUserById, getDb } from "@/lib/db";
+import { computeReminderScheduleIso, DbTask, getDb } from "@/lib/db";
 import { dispatchReminderForTask } from "@/lib/reminderScheduler";
+import { resolveVerifiedSessionUser } from "@/lib/sessionUser";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,9 +10,8 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) {
+  const user = await resolveVerifiedSessionUser();
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -21,7 +19,7 @@ export async function PATCH(
   const db = getDb();
   const existing = db
     .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
-    .get(id, userId) as unknown as DbTask | undefined;
+    .get(id, user.id) as unknown as DbTask | undefined;
 
   if (!existing) {
     return NextResponse.json({ error: "Task not found or access denied." }, { status: 404 });
@@ -29,6 +27,21 @@ export async function PATCH(
 
   const body = await req.json();
   const now = new Date().toISOString();
+
+  // Instant manual "Send Reminder Now" trigger
+  if (body?.sendNow === true) {
+    const res = await dispatchReminderForTask(existing, user);
+    const refreshed = db
+      .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
+      .get(id, user.id) as unknown as DbTask;
+    if (!res.sent) {
+      return NextResponse.json(
+        { error: res.error || "Could not send reminder email right now.", task: refreshed },
+        { status: 502 }
+      );
+    }
+    return NextResponse.json({ task: refreshed, sentNow: true });
+  }
 
   const nextTitle =
     typeof body?.title === "string" && body.title.trim() ? body.title.trim().slice(0, 160) : existing.title;
@@ -52,9 +65,18 @@ export async function PATCH(
     !Number.isNaN(new Date(body.deadlineAt).getTime()) &&
     new Date(body.deadlineAt).toISOString() !== existing.deadline_at;
 
-  if (deadlineChanged) {
-    nextDeadline = new Date(body.deadlineAt).toISOString();
-    nextReminderScheduled = computeReminderScheduleIso(nextDeadline);
+  const reminderChanged =
+    typeof body?.reminderAt === "string" &&
+    !Number.isNaN(new Date(body.reminderAt).getTime()) &&
+    new Date(body.reminderAt).toISOString() !== existing.reminder_scheduled_for;
+
+  if (deadlineChanged || reminderChanged) {
+    if (deadlineChanged) {
+      nextDeadline = new Date(body.deadlineAt).toISOString();
+    }
+    nextReminderScheduled = reminderChanged
+      ? new Date(body.reminderAt).toISOString()
+      : computeReminderScheduleIso(nextDeadline);
     nextReminderSent = null;
     nextReminderStatus = nextStatus === "pending" ? "scheduled" : "skipped";
     nextAttempts = 0;
@@ -84,24 +106,21 @@ export async function PATCH(
     nextAttempts,
     now,
     id,
-    userId
+    user.id
   );
 
   let updated = db
     .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
-    .get(id, userId) as unknown as DbTask;
+    .get(id, user.id) as unknown as DbTask;
 
-  // If deadline changed to <24h away on a pending task, send one immediate reminder
-  if (deadlineChanged && nextStatus === "pending") {
-    const msLeft = new Date(nextDeadline).getTime() - Date.now();
-    if (msLeft > 0 && msLeft <= 24 * 60 * 60 * 1000) {
-      const user = findUserById(userId);
-      if (user) {
-        await dispatchReminderForTask(updated, user);
-        updated = db
-          .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
-          .get(id, userId) as unknown as DbTask;
-      }
+  // If reminder time was updated to <= now on a pending task, dispatch right away
+  if ((deadlineChanged || reminderChanged) && nextStatus === "pending") {
+    const nowMs = Date.now();
+    if (new Date(nextReminderScheduled).getTime() <= nowMs + 15_000 && new Date(nextDeadline).getTime() > nowMs - 60_000) {
+      await dispatchReminderForTask(updated, user);
+      updated = db
+        .prepare("SELECT * FROM user_tasks WHERE id = ? AND user_id = ?")
+        .get(id, user.id) as unknown as DbTask;
     }
   }
 
@@ -112,21 +131,14 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  const userId = (session?.user as { id?: string } | undefined)?.id;
-  if (!userId) {
+  const user = await resolveVerifiedSessionUser();
+  if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const { id } = await params;
   const db = getDb();
-  const result = db
-    .prepare("DELETE FROM user_tasks WHERE id = ? AND user_id = ?")
-    .run(id, userId);
-
-  if (result.changes === 0) {
-    return NextResponse.json({ error: "Task not found or access denied." }, { status: 404 });
-  }
+  db.prepare("DELETE FROM user_tasks WHERE id = ? AND user_id = ?").run(id, user.id);
 
   return NextResponse.json({ deleted: true, id });
 }

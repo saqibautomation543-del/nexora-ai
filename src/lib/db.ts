@@ -159,12 +159,22 @@ export function findUserById(id: string): DbUser | null {
   return row ?? null;
 }
 
+export function deterministicUserId(rawEmail: string): string {
+  const hex = crypto
+    .createHash("sha256")
+    .update("nexora-user:" + rawEmail.trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 28);
+  return `usr_${hex}`;
+}
+
 export function upsertVerifiedUser(params: {
   email: string;
   fullName?: string;
   timezone?: string;
   googleId?: string;
   avatarUrl?: string;
+  preferredId?: string;
 }): DbUser {
   const db = getDb();
   const email = params.email.trim().toLowerCase();
@@ -192,7 +202,7 @@ export function upsertVerifiedUser(params: {
     .replace(/[._-]+/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
 
-  const id = crypto.randomUUID();
+  const id = params.preferredId?.trim() || deterministicUserId(email);
   const fullName = params.fullName?.trim() || fallbackName;
   const tz = params.timezone?.trim() || "Asia/Karachi";
 
