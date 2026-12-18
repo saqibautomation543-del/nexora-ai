@@ -8,6 +8,7 @@ import { Header } from "@/components/header/Header";
 import { Footer } from "@/components/footer/Footer";
 import { MobileBottomNav } from "@/components/mobile-navigation/MobileBottomNav";
 import { FloatingBubbles } from "@/components/three-d/FloatingBubbles";
+import { NexoraAssistant } from "@/components/assistant/NexoraAssistant";
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -110,9 +111,10 @@ export default function RootLayout({
               <FloatingBubbles variant="hero" />
             </div>
             <Header />
-            <main className="relative z-10 flex-1 w-full">{children}</main>
+            <main className="relative z-10 flex-1 w-full pb-16 md:pb-0">{children}</main>
             <Footer />
             <MobileBottomNav />
+            <NexoraAssistant />
           </ThemeProvider>
         </AuthProvider>
       </body>

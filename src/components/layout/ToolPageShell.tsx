@@ -51,8 +51,8 @@ export function ToolPageShell({ tool, children }: ToolPageShellProps) {
             Home
           </Link>
           <ChevronRight className="w-3.5 h-3.5" />
-          <Link href="/tools" className="hover:text-violet-700">
-            Tools
+          <Link href="/#studios" className="hover:text-violet-700">
+            Studios
           </Link>
           {studio && (
             <>
@@ -92,7 +92,7 @@ export function ToolPageShell({ tool, children }: ToolPageShellProps) {
                   return (
                     <Link
                       key={audSlug}
-                      href={`/tools?audience=${audSlug}`}
+                      href="/#studios"
                       className="rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-violet-700"
                     >
                       {aud?.title || audSlug}

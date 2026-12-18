@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import { detectFfmpeg, runEdgeTts } from "@/lib/pythonExec";
 
 const execFileAsync = promisify(execFile);
 
@@ -55,16 +56,17 @@ export async function POST(req: NextRequest) {
     let outExt: "mp3" | "wav" = "mp3";
 
     try {
-      const ttsArgs = ["-m", "edge_tts", "--voice", voice, "--text", text, "--write-media", mp3Path];
+      const ttsArgs = ["--voice", voice, "--text", text, "--write-media", mp3Path];
       if (ratePct !== 0) ttsArgs.push(`--rate=${rateArg}`);
       if (pitchHz !== 0) ttsArgs.push(`--pitch=${pitchArg}`);
 
-      await execFileAsync("python", ttsArgs, {
-        timeout: 45000,
-        maxBuffer: 10 * 1024 * 1024,
-      });
+      await runEdgeTts(ttsArgs, { timeout: 45000 });
 
       if (format === "wav") {
+        const ffmpeg = await detectFfmpeg();
+        if (!ffmpeg.available) {
+          throw new Error("WAV conversion needs ffmpeg, which is not installed on this host. Download MP3 instead.");
+        }
         await execFileAsync(
           "ffmpeg",
           ["-y", "-i", mp3Path, "-ar", "44100", "-ac", "1", wavPath],
@@ -74,7 +76,17 @@ export async function POST(req: NextRequest) {
         outMime = "audio/wav";
         outExt = "wav";
       }
-    } catch {
+    } catch (primaryErr) {
+      if (process.platform !== "win32") {
+        const msg = primaryErr instanceof Error ? primaryErr.message : "";
+        throw new Error(
+          msg.includes("ffmpeg")
+            ? msg
+            : msg.includes("ENGINE_UNAVAILABLE")
+              ? "Voiceover engine unavailable on this host: edge-tts is not installed. Run Nexora locally with edge-tts installed, or use the browser voice preview."
+              : "Voiceover generation failed. edge-tts is installed but could not reach Microsoft's speech service — check this host's internet connection and try again."
+        );
+      }
       // Offline Windows System.Speech WAV fallback (zero internet required)
       const safePsText = text.replace(/'/g, "''");
       const psScript = `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.SetOutputToWaveFile('${wavPath.replace(/\\/g, "\\\\")}'); $s.Speak('${safePsText}'); $s.Dispose()`;

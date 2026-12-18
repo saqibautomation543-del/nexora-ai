@@ -3,13 +3,14 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Menu, X, Search, Sun, Moon, LayoutDashboard } from "lucide-react";
+import { Menu, X, Search, Sun, Moon, LayoutDashboard, Bot } from "lucide-react";
 import { siteConfig } from "@/config/site.config";
 import { brandingConfig } from "@/config/branding.config";
 import { useTheme } from "@/components/ui/ThemeProvider";
 import { GoogleAuthButton } from "@/components/ui/AuthProvider";
 import { GlobalSearchModal } from "@/components/search/GlobalSearchModal";
 import { cn } from "@/utils/cn";
+import { openNexoraAssistant } from "@/components/assistant/openAssistant";
 
 export function Header() {
   const pathname = usePathname();
@@ -79,6 +80,16 @@ export function Header() {
 
             <button
               type="button"
+              onClick={() => openNexoraAssistant("chat")}
+              className="flex items-center gap-1.5 rounded-xl bg-nexora-gradient px-3 py-1.5 text-xs font-bold text-white shadow-md transition hover:scale-[1.03]"
+              aria-label="Open Nexora AI Assistant"
+            >
+              <Bot className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">AI Assistant</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
               className="rounded-xl p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
               aria-label="Toggle theme"
@@ -128,6 +139,16 @@ export function Header() {
                 {item.label}
               </Link>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                openNexoraAssistant("voice");
+              }}
+              className="col-span-2 btn-glass !text-xs mt-1"
+            >
+              <Bot className="w-4 h-4" /> Nexora AI Assistant — Voice &amp; Chat
+            </button>
             <Link
               href="/workspace"
               onClick={() => setMobileOpen(false)}

@@ -18,6 +18,8 @@ import {
 import { brandingConfig } from "@/config/branding.config";
 import { toolsConfig } from "@/config/tools.config";
 import { DynamicIcon } from "@/components/ui/DynamicIcon";
+import { toolRoute } from "@/lib/studioRoutes";
+import { openNexoraAssistant } from "@/components/assistant/openAssistant";
 
 export function HeroSection() {
   const [query, setQuery] = useState("");
@@ -69,17 +71,21 @@ export function HeroSection() {
 
             {/* Primary & Secondary CTAs */}
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Link href="/tools" className="btn-nexora !px-6 !py-3 !text-sm">
+              <Link href="/#studios" className="btn-nexora !px-6 !py-3 !text-sm">
                 Explore All Tools
                 <ArrowRight className="w-4 h-4" />
               </Link>
-              <Link href="/ai-studio" className="btn-glass !px-6 !py-3 !text-sm">
+              <Link href="/ai-creative" className="btn-glass !px-6 !py-3 !text-sm">
                 <Sparkles className="w-4 h-4 text-violet-600" />
                 Discover AI Studio
               </Link>
-              <Link href="/assistant" className="btn-glass !px-5 !py-3 !text-sm">
+              <button
+                type="button"
+                onClick={() => openNexoraAssistant("chat")}
+                className="btn-glass !px-5 !py-3 !text-sm"
+              >
                 Ask Nexora Assistant
-              </Link>
+              </button>
             </div>
 
             {/* Section 3: Instant Global Tool Search Bar */}
@@ -91,7 +97,7 @@ export function HeroSection() {
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && suggestions[0]) {
-                      router.push(`/tools/${suggestions[0].slug}`);
+                      router.push(toolRoute(suggestions[0]));
                     }
                   }}
                   placeholder="What do you want to do? e.g. Compress image, Merge PDF, Invoice, Gemini..."
@@ -114,7 +120,7 @@ export function HeroSection() {
                     <button
                       key={tool.slug}
                       type="button"
-                      onClick={() => router.push(`/tools/${tool.slug}`)}
+                      onClick={() => router.push(toolRoute(tool))}
                       className="w-full flex items-center justify-between gap-3 rounded-xl px-3 py-2 text-left hover:bg-violet-50 dark:hover:bg-slate-800 transition"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -143,7 +149,7 @@ export function HeroSection() {
                 ].map((chip) => (
                   <Link
                     key={chip.slug}
-                    href={`/tools/${chip.slug}`}
+                    href={toolRoute(toolsConfig.find((t) => t.slug === chip.slug) ?? { slug: chip.slug, studio: "assistant" })}
                     className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700 px-2.5 py-1 font-medium text-slate-700 dark:text-slate-300 hover:border-violet-400 hover:text-violet-700 transition"
                   >
                     {chip.label}
@@ -181,7 +187,7 @@ export function HeroSection() {
 
               {/* Floating Satellite Glass Cards */}
               <Link
-                href="/image-tools"
+                href="/image-studio"
                 className="hidden sm:flex items-center gap-2 glass-panel rounded-2xl px-3.5 py-2.5 absolute -left-3 top-10 z-20 animate-float-delayed hover:scale-105 transition"
               >
                 <div className="h-8 w-8 rounded-lg bg-blue-500/15 text-blue-600 flex items-center justify-center">
@@ -194,7 +200,7 @@ export function HeroSection() {
               </Link>
 
               <Link
-                href="/pdf-tools"
+                href="/document-studio"
                 className="hidden sm:flex items-center gap-2 glass-panel rounded-2xl px-3.5 py-2.5 absolute -right-2 top-16 z-20 animate-float-slow hover:scale-105 transition"
               >
                 <div className="h-8 w-8 rounded-lg bg-violet-500/15 text-violet-600 flex items-center justify-center">
@@ -220,7 +226,7 @@ export function HeroSection() {
               </Link>
 
               <Link
-                href="/ai-studio"
+                href="/ai-creative"
                 className="hidden sm:flex items-center gap-2 glass-panel rounded-2xl px-3.5 py-2.5 absolute right-2 bottom-6 z-20 animate-float-delayed hover:scale-105 transition"
               >
                 <div className="h-8 w-8 rounded-lg bg-fuchsia-500/15 text-fuchsia-600 flex items-center justify-center">

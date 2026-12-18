@@ -7,6 +7,7 @@ import { ToolDefinition } from "@/types";
 import { DynamicIcon } from "@/components/ui/DynamicIcon";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { GlassCard } from "@/components/glass-cards/GlassCard";
+import { toolRoute } from "@/lib/studioRoutes";
 
 interface ToolCardProps {
   tool: ToolDefinition;
@@ -60,7 +61,7 @@ export function ToolCard({ tool, isFavorite, onToggleFavorite }: ToolCardProps) 
           {tool.categoryLabel}
         </span>
         <Link
-          href={`/tools/${tool.slug}`}
+          href={toolRoute(tool)}
           className="inline-flex items-center gap-1 text-xs font-semibold text-violet-700 dark:text-cyan-300 hover:underline"
         >
           Launch Tool

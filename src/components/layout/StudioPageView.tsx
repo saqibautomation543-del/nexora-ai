@@ -54,7 +54,7 @@ export function StudioPageView({ studioId, showExternalDirectory = false }: Stud
         {/* Studio Header */}
         <div className="space-y-4">
           <Link
-            href="/tools"
+            href="/#studios"
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-violet-700 transition"
           >
             <ArrowLeft className="w-3.5 h-3.5" />

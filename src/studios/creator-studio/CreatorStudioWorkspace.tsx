@@ -11,6 +11,9 @@ import {
   Copy,
   AlertCircle,
   Loader2,
+  Zap,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
 import { downloadBlob, formatBytes } from "@/utils/cn";
 
@@ -38,6 +41,21 @@ export function CreatorStudioWorkspace({ initialTab = "video-url" }: { initialTa
   const [urlLoading, setUrlLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [urlError, setUrlError] = useState("");
+  const [autoDownload, setAutoDownload] = useState(true);
+  const [engineStatus, setEngineStatus] = useState<{
+    available: boolean;
+    message: string;
+    ytDlp: { available: boolean; via: string | null };
+    ffmpeg: { available: boolean };
+  } | null>(null);
+  const autoBusyRef = useRef(false);
+
+  useEffect(() => {
+    fetch("/api/video/status")
+      .then((r) => r.json())
+      .then((d) => setEngineStatus(d))
+      .catch(() => setEngineStatus(null));
+  }, []);
   const [localVid, setLocalVid] = useState<{ name: string; size: string; width: number; height: number; duration: number } | null>(null);
 
   // Tab 2: Unified Content SEO Workspace
@@ -83,12 +101,35 @@ export function CreatorStudioWorkspace({ initialTab = "video-url" }: { initialTa
     if (l.includes("tiktok.com")) return "TikTok";
     if (l.includes("instagram.com")) return "Instagram";
     if (l.includes("facebook.com") || l.includes("fb.watch")) return "Facebook";
-    return u.trim() ? "Public URL" : "Not entered";
+    if (l.includes("vimeo.com")) return "Vimeo";
+    if (l.includes("x.com") || l.includes("twitter.com")) return "X";
+    return u.trim() ? "Unsupported URL" : "Not entered";
   };
 
-  const analyzeUrl = async () => {
-    const trimmed = videoUrl.trim();
-    if (!trimmed) return;
+  const isSupportedVideoUrl = (u: string) => {
+    try {
+      const host = new URL(u.trim()).hostname.toLowerCase();
+      return [
+        "youtube.com",
+        "youtu.be",
+        "tiktok.com",
+        "instagram.com",
+        "facebook.com",
+        "fb.watch",
+        "vimeo.com",
+        "x.com",
+        "twitter.com",
+      ].some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+    } catch {
+      return false;
+    }
+  };
+
+  type VideoInfo = NonNullable<typeof videoInfo>;
+
+  const analyzeUrl = async (urlOverride?: string): Promise<VideoInfo | null> => {
+    const trimmed = (urlOverride ?? videoUrl).trim();
+    if (!trimmed) return null;
     setUrlLoading(true);
     setUrlError("");
     setVideoInfo(null);
@@ -101,22 +142,23 @@ export function CreatorStudioWorkspace({ initialTab = "video-url" }: { initialTa
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not analyze this video URL.");
       setVideoInfo(data);
+      return data as VideoInfo;
     } catch (err) {
       setUrlError(err instanceof Error ? err.message : "Could not analyze video URL.");
+      return null;
     } finally {
       setUrlLoading(false);
     }
   };
 
-  const handleVideoDownload = async () => {
-    if (!videoInfo) return;
+  const downloadWith = async (info: VideoInfo, sourceUrl: string) => {
     setDownloading(true);
     setUrlError("");
     try {
       const params = new URLSearchParams({
-        url: videoInfo.webpageUrl || videoUrl.trim(),
+        url: info.webpageUrl || sourceUrl,
         quality: downloadQuality,
-        title: videoInfo.title,
+        title: info.title,
       });
       const res = await fetch(`/api/video/download?${params.toString()}`);
       if (!res.ok) {
@@ -124,13 +166,41 @@ export function CreatorStudioWorkspace({ initialTab = "video-url" }: { initialTa
         throw new Error(data.error || "Download failed.");
       }
       const blob = await res.blob();
-      const ext = downloadQuality === "audio" ? "mp3" : "mp4";
-      const safeName = videoInfo.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "").trim().slice(0, 80) || "nexora-video";
+      const disposition = res.headers.get("Content-Disposition") || "";
+      const extMatch = disposition.match(/filename="[^"]+\.(\w+)"/);
+      const ext = extMatch?.[1] || (downloadQuality === "audio" ? "mp3" : "mp4");
+      const safeName =
+        info.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, "").trim().slice(0, 80) || "nexora-video";
       downloadBlob(blob, `${safeName}.${ext}`);
     } catch (err) {
       setUrlError(err instanceof Error ? err.message : "Video download failed.");
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const handleVideoDownload = async () => {
+    if (videoInfo) {
+      await downloadWith(videoInfo, videoUrl.trim());
+      return;
+    }
+    const trimmed = videoUrl.trim();
+    if (!trimmed) return;
+    const info = await analyzeUrl(trimmed);
+    if (info) await downloadWith(info, trimmed);
+  };
+
+  const handlePaste = async (e: React.ClipboardEvent<HTMLInputElement>) => {
+    if (!autoDownload || autoBusyRef.current) return;
+    const pasted = e.clipboardData.getData("text").trim();
+    if (!pasted || !isSupportedVideoUrl(pasted)) return;
+    autoBusyRef.current = true;
+    setVideoUrl(pasted);
+    try {
+      const info = await analyzeUrl(pasted);
+      if (info) await downloadWith(info, pasted);
+    } finally {
+      autoBusyRef.current = false;
     }
   };
 
@@ -306,27 +376,105 @@ export function CreatorStudioWorkspace({ initialTab = "video-url" }: { initialTa
             <div className="glass-panel rounded-2xl p-6 space-y-4">
               <div>
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                  Universal Video Downloader &amp; Title Inspector (YouTube · TikTok · Instagram · Facebook)
+                  Automatic Video Downloader (TikTok · YouTube · Facebook · Instagram · Vimeo · X)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Paste any public video URL to load its title, thumbnail, creator details, and download directly in MP4 or MP3.
+                  Paste any public video link — with Auto-Download on, Nexora fetches it and starts the
+                  direct MP4/MP3 download immediately, no extra clicks.
                 </p>
+                <div
+                  className={`mt-2.5 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-bold ${
+                    engineStatus === null
+                      ? "bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500"
+                      : engineStatus.available
+                        ? "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+                        : "bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200"
+                  }`}
+                  title={engineStatus?.message || "Checking video engine…"}
+                >
+                  {engineStatus === null ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : engineStatus.available ? (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <XCircle className="w-3.5 h-3.5" />
+                  )}
+                  {engineStatus === null
+                    ? "Checking video engine…"
+                    : engineStatus.available
+                      ? `Engine ready · yt-dlp${engineStatus.ffmpeg.available ? " + ffmpeg" : " (no ffmpeg — single-stream MP4)"}`
+                      : "Engine unavailable on this host — yt-dlp not installed (expected on serverless preview; run locally to download)"}
+                </div>
               </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   value={videoUrl}
                   onChange={(e) => setVideoUrl(e.target.value)}
+                  onPaste={handlePaste}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && videoUrl.trim() && !urlLoading) analyzeUrl();
                   }}
-                  placeholder="Paste YouTube, TikTok, Instagram, or Facebook link..."
+                  placeholder="Paste TikTok, YouTube, Facebook, Instagram, Vimeo or X link..."
                   className="input-nexora"
                 />
-                <button type="button" disabled={urlLoading || !videoUrl.trim()} onClick={analyzeUrl} className="btn-nexora shrink-0 disabled:opacity-50">
-                  {urlLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Fetch Video & Title"}
-                </button>
+                <select
+                  value={downloadQuality}
+                  onChange={(e) => setDownloadQuality(e.target.value as "best" | "720" | "480" | "audio")}
+                  className="input-nexora sm:w-48 shrink-0"
+                  aria-label="Download quality"
+                >
+                  <option value="best">Best MP4</option>
+                  <option value="720">HD 720p</option>
+                  <option value="480">SD 480p</option>
+                  <option value="audio">Audio MP3</option>
+                </select>
               </div>
-              <p className="text-xs text-slate-500">Detected Platform: <strong>{detectPlatform(videoUrl)}</strong></p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={downloading || urlLoading || !videoUrl.trim()}
+                  onClick={handleVideoDownload}
+                  className="btn-nexora disabled:opacity-50"
+                >
+                  {downloading || urlLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  {downloading ? "Downloading…" : urlLoading ? "Fetching video…" : "Direct Download"}
+                </button>
+                <button
+                  type="button"
+                  disabled={urlLoading || !videoUrl.trim()}
+                  onClick={() => analyzeUrl()}
+                  className="btn-glass disabled:opacity-50"
+                >
+                  Fetch Info Only
+                </button>
+                <label className="ml-auto flex cursor-pointer items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
+                  <Zap className="w-3.5 h-3.5 text-violet-600" />
+                  Auto-Download on Paste
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={autoDownload}
+                    aria-label="Auto-download on paste"
+                    onClick={() => setAutoDownload((v) => !v)}
+                    className={`relative h-6 w-11 rounded-full transition ${autoDownload ? "bg-violet-600" : "bg-slate-300 dark:bg-slate-700"}`}
+                  >
+                    <span
+                      className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${autoDownload ? "left-[22px]" : "left-0.5"}`}
+                    />
+                  </button>
+                  <span className={autoDownload ? "text-violet-700 dark:text-cyan-300" : "text-slate-400"}>
+                    {autoDownload ? "ON" : "OFF"}
+                  </span>
+                </label>
+              </div>
+              <p className="text-xs text-slate-500">
+                Detected Platform: <strong>{detectPlatform(videoUrl)}</strong>
+                {autoDownload && " · Paste a supported link and the download starts automatically."}
+              </p>
 
               {urlError && (
                 <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 p-3 text-xs text-amber-800 dark:text-amber-200">
@@ -383,7 +531,7 @@ export function CreatorStudioWorkspace({ initialTab = "video-url" }: { initialTa
                       className="btn-nexora disabled:opacity-50"
                     >
                       {downloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                      {downloading ? "Downloading Video..." : "Download Video"}
+                      {downloading ? "Downloading…" : "Direct Download"}
                     </button>
                   </div>
                 </div>

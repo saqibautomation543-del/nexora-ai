@@ -20,7 +20,7 @@ import { integrationsConfig } from "@/config/integrations.config";
 import { TeamSection } from "@/sections/team/TeamSection";
 import { LiveProductDemo } from "@/components/workspace/LiveProductDemo";
 import { InstallAppSection } from "@/components/workspace/InstallAppSection";
-import { FloatingBubbles } from "@/components/three-d/FloatingBubbles";
+import { Nexora3DCanvas } from "@/components/three-d/Nexora3DCanvas";
 import { HeroScene } from "@/components/three-d/HeroScene";
 import { TiltGlassCard } from "@/components/three-d/TiltGlassCard";
 
@@ -60,7 +60,7 @@ export default function HomePage() {
     <div className="flex flex-col">
       {/* V3.0 3D FLOATING GLASS BUBBLES HERO */}
       <section className="relative overflow-hidden bg-nexora-soft pt-10 pb-14 sm:pt-14 sm:pb-20">
-        <FloatingBubbles variant="hero" />
+        <Nexora3DCanvas className="absolute inset-0 h-full w-full" />
 
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
@@ -268,7 +268,6 @@ export default function HomePage() {
 
       {/* THE MINDS BEHIND NEXORA AI */}
       <section className="relative py-16 sm:py-20 bg-white dark:bg-[#0B1120] overflow-hidden">
-        <FloatingBubbles variant="subtle" />
         <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 space-y-10">
           <div className="text-center max-w-2xl mx-auto space-y-2">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-violet-50 dark:bg-violet-950/50 border border-violet-200 dark:border-violet-800 px-3 py-1 text-xs font-semibold text-violet-700 dark:text-cyan-300">

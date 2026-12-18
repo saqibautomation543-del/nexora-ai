@@ -5,7 +5,7 @@ export const studioCategories: StudioCategory[] = [
     id: "ai-studio",
     name: "AI Creative Studio",
     shortName: "AI Studio",
-    route: "/ai-studio",
+    route: "/ai-creative",
     description:
       "Prompt engineering, bulk CSV prompt preparation, native speech synthesis, custom Gemini tools, and verified AI directory.",
     icon: "Sparkles",
@@ -17,7 +17,7 @@ export const studioCategories: StudioCategory[] = [
     id: "image-tools",
     name: "Image Editing Studio",
     shortName: "Image Studio",
-    route: "/image-tools",
+    route: "/image-studio",
     description:
       "Compress, resize, convert, crop, color-grade, watermark, strip EXIF metadata, and batch-process images privately in your browser.",
     icon: "Image",
@@ -29,7 +29,7 @@ export const studioCategories: StudioCategory[] = [
     id: "pdf-tools",
     name: "PDF & Document Studio",
     shortName: "PDF Studio",
-    route: "/pdf-tools",
+    route: "/document-studio",
     description:
       "Merge, split, reorder pages, convert images to PDF, render PDF pages to images, extract text, and compare documents locally.",
     icon: "FileText",
@@ -41,7 +41,7 @@ export const studioCategories: StudioCategory[] = [
     id: "seo-tools",
     name: "SEO & Content Intelligence",
     shortName: "SEO Studio",
-    route: "/seo-tools",
+    route: "/creator-studio",
     description:
       "TF-IDF keyword extraction, keyword density checks, meta tag generation, YouTube titles, hashtags, hooks, and content scoring.",
     icon: "TrendingUp",
@@ -65,7 +65,7 @@ export const studioCategories: StudioCategory[] = [
     id: "freelancer-tools",
     name: "Freelancer Business Studio",
     shortName: "Business Studio",
-    route: "/freelancer-tools",
+    route: "/client-outreach",
     description:
       "Generate print-ready PDF proposals, invoices, quotations, editable contract templates, service pricing, profit calculators, and HTML portfolios.",
     icon: "Briefcase",
@@ -77,7 +77,7 @@ export const studioCategories: StudioCategory[] = [
     id: "productivity",
     name: "Smart Productivity Studio",
     shortName: "Productivity",
-    route: "/productivity",
+    route: "/workspace",
     description:
       "Instant QR code generator, cryptographic password generator, word counter, case converter, duplicate remover, CSV cleaner, bulk renamer, and unit converter.",
     icon: "Zap",
@@ -89,7 +89,7 @@ export const studioCategories: StudioCategory[] = [
     id: "social-media",
     name: "Social Media Studio",
     shortName: "Social Studio",
-    route: "/social-media",
+    route: "/creator-studio",
     description:
       "Detect video platforms, calculate engagement rates, score content potential transparently, inspect local videos, and connect optional local yt-dlp backend.",
     icon: "Video",
@@ -101,7 +101,7 @@ export const studioCategories: StudioCategory[] = [
     id: "media-tools",
     name: "Audio & Video Studio",
     shortName: "Media Studio",
-    route: "/media-tools",
+    route: "/media-studio",
     description:
       "Extract video frames, inspect media timelines, edit SRT/VTT subtitles, and connect optional local FFmpeg for heavy transcoding.",
     icon: "Film",
@@ -113,7 +113,7 @@ export const studioCategories: StudioCategory[] = [
     id: "assistant",
     name: "Nexora Assistant",
     shortName: "Assistant",
-    route: "/assistant",
+    route: "/#studios",
     description:
       "Transparent rule-based intent engine and workflow advisor that matches your goal to the exact sequence of Nexora tools.",
     icon: "Bot",

@@ -1,33 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { validateVideoUrl } from "@/lib/videoSecurity";
-
-const execFileAsync = promisify(execFile);
+import { detectYtDlp, runYtDlp } from "@/lib/pythonExec";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
     const check = validateVideoUrl(body?.url);
     if (!check.ok) {
       return NextResponse.json({ error: check.error }, { status: 400 });
     }
 
-    const { stdout } = await execFileAsync(
-      "python",
+    const engine = await detectYtDlp();
+    if (!engine) {
+      return NextResponse.json(
+        {
+          error:
+            "Video engine unavailable on this host: yt-dlp is not installed. This is expected on serverless previews (e.g. Vercel). Run Nexora locally with yt-dlp installed to inspect and download videos.",
+          engineAvailable: false,
+        },
+        { status: 503 }
+      );
+    }
+
+    const { stdout } = await runYtDlp(
       [
-        "-m",
-        "yt_dlp",
         "--dump-single-json",
         "--no-playlist",
         "--no-warnings",
         "--no-check-certificates",
         "--geo-bypass",
         "--user-agent",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        USER_AGENT,
         check.url,
       ],
       { timeout: 35000, maxBuffer: 15 * 1024 * 1024 }
@@ -51,17 +60,21 @@ export async function POST(req: NextRequest) {
       commentCount: typeof info.comment_count === "number" ? info.comment_count : null,
       description: typeof info.description === "string" ? info.description.slice(0, 400) : null,
       webpageUrl: info.webpage_url || check.url,
+      engineAvailable: true,
     });
   } catch (err: unknown) {
-    const message =
-      err instanceof Error
-        ? err.message
-        : "Failed to inspect video URL.";
-    const friendly = message.includes("Sign in") || message.includes("login")
-      ? "This video requires platform login or is private. Nexora AI only supports publicly accessible videos."
-      : message.includes("No module named yt_dlp")
-      ? "Local yt-dlp is not installed on this host."
-      : "Could not retrieve metadata for this URL. Ensure the video is public and try again.";
+    const message = err instanceof Error ? err.message : "Failed to inspect video URL.";
+    const stderr =
+      err && typeof err === "object" && "stderr" in err
+        ? String((err as { stderr: unknown }).stderr)
+        : "";
+    const combined = `${message}\n${stderr}`;
+    const friendly =
+      combined.includes("Sign in") || combined.includes("login") || combined.includes("Private video")
+        ? "This video requires platform login or is private. Nexora AI only supports publicly accessible videos."
+        : combined.includes("ENGINE_UNAVAILABLE")
+          ? "Video engine unavailable on this host: yt-dlp is not installed."
+          : "Could not retrieve metadata for this URL. Ensure the video is public and try again.";
     return NextResponse.json({ error: friendly }, { status: 400 });
   }
 }
