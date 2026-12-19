@@ -230,11 +230,20 @@ export function NexoraAssistant() {
     const utter = new SpeechSynthesisUtterance(clean);
     utter.lang = langRef.current;
     const voices = window.speechSynthesis.getVoices();
+    // Deep female voice: prefer known female voices in the selected language,
+    // then any female voice, then language match. Lower pitch gives the deep tone.
+    const femaleHints =
+      /female|zira|aria|jenny|samantha|karen|moira|fiona|veena|heera|kalpana|uzma|gul|priya|neerja|swara|zira|hazel|susan|catherine|joanna|salli|kendra|kimberly|amy|emma|nicole|tessa|allison|ava|serena|kate|stephanie|google uk english female|google us english/i;
+    const langVoices = voices.filter(
+      (v) => v.lang === langRef.current || v.lang.startsWith(langRef.current.slice(0, 2))
+    );
     const match =
-      voices.find((v) => v.lang === langRef.current) ||
-      voices.find((v) => v.lang.startsWith(langRef.current.slice(0, 2)));
+      langVoices.find((v) => femaleHints.test(v.name)) ||
+      voices.find((v) => femaleHints.test(v.name) && v.lang.startsWith("en")) ||
+      langVoices[0];
     if (match) utter.voice = match;
-    utter.rate = 1;
+    utter.pitch = 0.72;
+    utter.rate = 0.95;
     utter.onend = onDone;
     utter.onerror = onDone;
     window.speechSynthesis.cancel();
